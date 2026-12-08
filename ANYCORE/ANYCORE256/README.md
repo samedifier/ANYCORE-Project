@@ -8,4 +8,5 @@ ANYCORE is currently developed for Linux.
 
 ## License
 
-See `LICENSE`.
+GPLv2 with the ANYCORE linking exception: modules, games and applications that load or link ANYCORE may keep
+their own license and stay closed source; changes to ANYCORE itself stay under the GPL. See `LICENSE`.

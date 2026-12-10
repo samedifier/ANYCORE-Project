@@ -21,7 +21,7 @@
 #include "configuration.h"
 #include "primitives.h"
 
-#include <dlfcn.h>
+#include "anycore_platform.h"
 
 typedef struct {
     void (**Starts)(void*);

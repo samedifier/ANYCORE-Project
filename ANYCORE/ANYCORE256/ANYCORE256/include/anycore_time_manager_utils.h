@@ -19,20 +19,19 @@
 #define ANYCORE_TIME_MANAGER_UTILS_H
 
 #include "anycore_time_manager.h"
+#include "anycore_platform.h"
 
 static inline void ANYCORE_TimeManager_Start(ANYCORE_TimeManager* tm) {
     tm->deltaTime = 0.0;
     tm->elapsed   = 0.0;
     tm->frame     = 0;
 
-    clock_gettime(CLOCK_MONOTONIC, &tm->frameStart);
+    tm->frameStart = ANYCORE_nowNs();
 }
 
 static inline void ANYCORE_TimeManager_Update(ANYCORE_TimeManager* tm) {
-    struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    tm->deltaTime = (now.tv_sec - tm->frameStart.tv_sec) +
-                    (now.tv_nsec - tm->frameStart.tv_nsec) / 1000000000.0;
+    uint64_t now = ANYCORE_nowNs();
+    tm->deltaTime = (double)(now - tm->frameStart) / 1000000000.0;
     tm->frameStart = now;
 
     tm->elapsed += tm->deltaTime;

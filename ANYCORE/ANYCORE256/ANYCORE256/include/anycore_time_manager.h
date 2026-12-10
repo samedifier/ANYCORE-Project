@@ -18,15 +18,11 @@
 #ifndef ANYCORE_TIME_MANAGER_H
 #define ANYCORE_TIME_MANAGER_H
 
-#ifndef _POSIX_C_SOURCE
-    #define _POSIX_C_SOURCE 199309L
-#endif
-
-#include <time.h>
+#include <stdint.h>
 #include "configuration.h"
 
 typedef struct {
-    struct timespec frameStart;
+    uint64_t frameStart; // ANYCORE_nowNs() at the start of the frame
 
     uint64_t frame;
 

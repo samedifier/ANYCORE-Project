@@ -20,39 +20,73 @@
 #include "anycore_utils.h"
 #include <stdio.h>
 
-void* ANYCORE_moduleWorker(void* arg) {
+/*
+ * Every call into a module (start, loop, clean) runs on the module's own thread: a module may keep thread-bound
+ * state (a Win32 window only gets its messages on the thread that made it; GL / COM / TLS likewise). The main
+ * thread hands out commands and waits for start and clean, so the order is the same as before: inject + start of
+ * each module, then the app's starts; clean after the last frame. MODULE_INDEPENDENT modules loop freely between
+ * their start and clean.
+ */
+#define ANYCORE_MODULE_COMMAND_START 1
+#define ANYCORE_MODULE_COMMAND_LOOP  2
+#define ANYCORE_MODULE_COMMAND_CLEAN 3
+
+ANYCORE_THREAD_FN(ANYCORE_moduleWorker) {
     Module* m = (Module*)arg;
 
-    if (m->type == MODULE_INDEPENDENT) {
-        while (m->running) {
-            if (m->loop) { m->loop(); }
-        }
-        return NULL;
-    }
-
     while (m->running) {
-        pthread_mutex_lock(&m->runMutex);
+        ANYCORE_mutexLock(&m->runMutex);
         while (!m->readyToWork && m->running) {
-            pthread_cond_wait(&m->runCond, &m->runMutex);
+            ANYCORE_condWait(&m->runCond, &m->runMutex);
         }
 
-        if (!m->running) {
-            pthread_mutex_unlock(&m->runMutex);
+        if (!m->readyToWork) {   /* killed */
+            ANYCORE_mutexUnlock(&m->runMutex);
             break;
         }
 
+        const uint8_t command = m->command;
         m->readyToWork = false;
-        pthread_mutex_unlock(&m->runMutex);
+        ANYCORE_mutexUnlock(&m->runMutex);
 
-        if (m->loop) { m->loop(); }
+        if      (command == ANYCORE_MODULE_COMMAND_START) { if (m->start) { m->start(ANYCORE_BUILD_ID); } }
+        else if (command == ANYCORE_MODULE_COMMAND_LOOP)  { if (m->loop)  { m->loop(); } }
+        else if (command == ANYCORE_MODULE_COMMAND_CLEAN) { if (m->clean) { m->clean(); } }
 
-        pthread_mutex_lock(&m->doneMutex);
+        ANYCORE_mutexLock(&m->doneMutex);
         m->isDone = true;
-        pthread_cond_signal(&m->doneCond);
-        pthread_mutex_unlock(&m->doneMutex);
+        ANYCORE_condSignal(&m->doneCond);
+        ANYCORE_mutexUnlock(&m->doneMutex);
+
+        if (command == ANYCORE_MODULE_COMMAND_CLEAN) { break; }
+
+        /* Independent: loops on its own until the next command (clean) or a kill. */
+        if (command == ANYCORE_MODULE_COMMAND_START && m->type == MODULE_INDEPENDENT) {
+            while (__atomic_load_n(&m->running, __ATOMIC_ACQUIRE) && !__atomic_load_n(&m->readyToWork, __ATOMIC_ACQUIRE)) {
+                if (m->loop) { m->loop(); }
+            }
+        }
     }
 
-    return NULL;
+    return ANYCORE_THREAD_RETURN;
+}
+
+/* Gives the module's thread a command; wait = until it has run. */
+static void ANYCORE_moduleCommand(Module* m, uint8_t command, bool wait) {
+    ANYCORE_mutexLock(&m->doneMutex);
+    m->isDone = false;
+    ANYCORE_mutexUnlock(&m->doneMutex);
+
+    ANYCORE_mutexLock(&m->runMutex);
+    m->command = command;
+    __atomic_store_n(&m->readyToWork, true, __ATOMIC_RELEASE);
+    ANYCORE_condSignal(&m->runCond);
+    ANYCORE_mutexUnlock(&m->runMutex);
+
+    if (!wait) { return; }
+    ANYCORE_mutexLock(&m->doneMutex);
+    while (!m->isDone) { ANYCORE_condWait(&m->doneCond, &m->doneMutex); }
+    ANYCORE_mutexUnlock(&m->doneMutex);
 }
 
 ANYCORE_RESULT initAppManager(ANYCORE* anycore, uint16_t startCapacity, uint16_t loopCapacity, uint16_t moduleCapacity) {
@@ -114,7 +148,7 @@ static void ANYCORE_freeAppManager(ANYCORE* anycore) {
 ANYCORE_EXPORT ANYCORE_RESULT ANYCORE_importFunction(void* libHandle, const char* functionName, void** outFunction) {
     if (!libHandle || !functionName || !outFunction) { return ANYCORE_ERR_NULL_POINTER; }
 
-    *outFunction = dlsym(libHandle, functionName);
+    *outFunction = ANYCORE_dlsym(libHandle, functionName);
     if (!*outFunction) { return ANYCORE_ERR_SYMBOL_IMPORT_FAILED; }
     
     return ANYCORE_SUCCESS;
@@ -130,27 +164,28 @@ ANYCORE_EXPORT ANYCORE_RESULT ANYCORE_loadModule(ANYCORE* anycore, const char* p
 
     Module* m = &am->modules[am->moduleCount];
 
-    m->libHandle = dlopen(path, RTLD_NOW);
-    if (!m->libHandle) { printf("[ANYCORE] module load error : %s\n", dlerror()); return ANYCORE_ERR_MODULE_LOAD_FAILED; }
+    m->libHandle = ANYCORE_dlopen(path);
+    if (!m->libHandle) { printf("[ANYCORE] module load error : %s\n", ANYCORE_dlerror()); return ANYCORE_ERR_MODULE_LOAD_FAILED; }
 
     m->type        = type;
     m->running     = true;
     m->readyToWork = false;
+    m->command     = 0;
     m->isDone      = false;
     m->interval    = interval;
     m->lastTick    = 0;
 
-    pthread_mutex_init(&m->runMutex, NULL);
-    pthread_cond_init(&m->runCond,   NULL);
-    pthread_mutex_init(&m->doneMutex, NULL);
-    pthread_cond_init(&m->doneCond,   NULL);
+    ANYCORE_mutexInit(&m->runMutex);
+    ANYCORE_condInit(&m->runCond);
+    ANYCORE_mutexInit(&m->doneMutex);
+    ANYCORE_condInit(&m->doneCond);
 
     ANYCORE_importFunction(m->libHandle, "start",        (void**)&m->start);
     ANYCORE_importFunction(m->libHandle, "loop",         (void**)&m->loop);
     ANYCORE_importFunction(m->libHandle, "injectStream", (void**)&m->injectStream);
     ANYCORE_importFunction(m->libHandle, "clean",        (void**)&m->clean);
 
-    pthread_create(&m->thread, NULL, ANYCORE_moduleWorker, m);
+    ANYCORE_threadCreate(&m->thread, ANYCORE_moduleWorker, m);
 
     if (outLibHandle) { *outLibHandle = m->libHandle; }
 
@@ -163,9 +198,9 @@ ANYCORE_EXPORT ANYCORE_RESULT ANYCORE_loadModule(ANYCORE* anycore, const char* p
 ANYCORE_EXPORT ANYCORE_RESULT ANYCORE_loadBehaviour(const char* path, Behaviour* outBehaviour) {
     if (!path || !outBehaviour) { return ANYCORE_ERR_NULL_POINTER; }
 
-    void* handle = dlopen(path, RTLD_NOW);
+    void* handle = ANYCORE_dlopen(path);
     if (!handle) { 
-        char* error = dlerror();
+        const char* error = ANYCORE_dlerror();
         fprintf(stderr, "[ANYCORE] behaviour load error: %s\n", error ? error : "Unknown error");
         return ANYCORE_ERR_BEHAVIOUR_LOAD_FAILED; }
 
@@ -177,7 +212,7 @@ ANYCORE_EXPORT ANYCORE_RESULT ANYCORE_loadBehaviour(const char* path, Behaviour*
 #if ANYCORE_ENABLE_UNLOAD_BEHAVIOUR
 ANYCORE_EXPORT int ANYCORE_unloadBehaviour(void* libHandle) {
     if (!libHandle) { return 0; }
-    if (dlclose(libHandle) != 0) { return -1; }
+    if (ANYCORE_dlclose(libHandle) != 0) { return -1; }
     return 0;
 }
 #endif
@@ -209,7 +244,7 @@ ANYCORE_EXPORT void ANYCORE_run(ANYCORE* anycore) {
         Module* m = &am->modules[i];
 
         if (m->injectStream) { m->injectStream(&am->stream); }
-        if (m->start) { m->start(ANYCORE_BUILD_ID); }
+        ANYCORE_moduleCommand(m, ANYCORE_MODULE_COMMAND_START, true);
     }
 
     for (uint32_t i = 0; i < am->startCount; i++) {      
@@ -239,18 +274,11 @@ ANYCORE_EXPORT void ANYCORE_run(ANYCORE* anycore) {
             }
 
             if (shouldRun) {
-                pthread_mutex_lock(&m->doneMutex);
-                m->isDone = false;
-                pthread_mutex_unlock(&m->doneMutex);
-
-                pthread_mutex_lock(&m->runMutex);
-                m->readyToWork = true;
-                pthread_cond_signal(&m->runCond);
-                pthread_mutex_unlock(&m->runMutex);
+                ANYCORE_moduleCommand(m, ANYCORE_MODULE_COMMAND_LOOP, false);
             } else {
-                pthread_mutex_lock(&m->doneMutex);
+                ANYCORE_mutexLock(&m->doneMutex);
                 m->isDone = true;
-                pthread_mutex_unlock(&m->doneMutex);
+                ANYCORE_mutexUnlock(&m->doneMutex);
             }
         }
 
@@ -258,9 +286,9 @@ ANYCORE_EXPORT void ANYCORE_run(ANYCORE* anycore) {
             Module* m = &am->modules[i];
             if (m->type == MODULE_INDEPENDENT) { continue; }
 
-            pthread_mutex_lock(&m->doneMutex);
-            while (!m->isDone) { pthread_cond_wait(&m->doneCond, &m->doneMutex); }
-            pthread_mutex_unlock(&m->doneMutex);
+            ANYCORE_mutexLock(&m->doneMutex);
+            while (!m->isDone) { ANYCORE_condWait(&m->doneCond, &m->doneMutex); }
+            ANYCORE_mutexUnlock(&m->doneMutex);
         }
 
         clearDirtyFrame(&anycore->transformManager,   anycore->sceneManager.chunkcount);
@@ -269,8 +297,7 @@ ANYCORE_EXPORT void ANYCORE_run(ANYCORE* anycore) {
     }
 
     for (uint32_t i = 0; i < am->moduleCount; i++) {
-        Module* m = &am->modules[i];
-        if (m->clean) { m->clean(); }
+        ANYCORE_moduleCommand(&am->modules[i], ANYCORE_MODULE_COMMAND_CLEAN, true);
     }
 
     ANYCORE_freeAppManager(anycore);
@@ -286,19 +313,19 @@ ANYCORE_EXPORT ANYCORE_RESULT ANYCORE_killModule(ANYCORE* anycore, uint32_t inde
     Module* m = &am->modules[index];
 
     m->running = false;
-    pthread_mutex_lock(&m->runMutex);
-    pthread_cond_signal(&m->runCond);
-    pthread_mutex_unlock(&m->runMutex);
+    ANYCORE_mutexLock(&m->runMutex);
+    ANYCORE_condSignal(&m->runCond);
+    ANYCORE_mutexUnlock(&m->runMutex);
 
-    pthread_join(m->thread, NULL);
+    ANYCORE_threadJoin(m->thread);
 
-    pthread_mutex_destroy(&m->runMutex);
-    pthread_cond_destroy(&m->runCond);
-    pthread_mutex_destroy(&m->doneMutex);
-    pthread_cond_destroy(&m->doneCond);
+    ANYCORE_mutexDestroy(&m->runMutex);
+    ANYCORE_condDestroy(&m->runCond);
+    ANYCORE_mutexDestroy(&m->doneMutex);
+    ANYCORE_condDestroy(&m->doneCond);
 
     if (m->libHandle) {
-        dlclose(m->libHandle);
+        ANYCORE_dlclose(m->libHandle);
         m->libHandle = NULL;
     }
 

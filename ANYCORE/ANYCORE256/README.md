@@ -4,7 +4,13 @@ ANYCORE is an entity and scene management runtime.
 
 ## Platform
 
-ANYCORE is currently developed for Linux.
+ANYCORE runs on Linux and Windows (x64).
+
+- Linux: `./compile.sh` -> `build/anycore256.so`
+- Windows: `./compile.sh windows` -> `build/anycore256.dll`, cross-compiled on Linux with mingw-w64
+  (`x86_64-w64-mingw32-gcc`). The DLL needs only `KERNEL32.dll` and `msvcrt.dll`.
+
+Every call into a module (`start`, `loop`, `clean`) runs on that module's own thread.
 
 ## License
 

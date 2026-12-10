@@ -24,10 +24,23 @@
 #include <stddef.h>
 #include <stdbool.h>
 
-#include <dlfcn.h>
-#define ANYCORE_DLOPEN(path)          dlopen((path), RTLD_NOW)
-#define ANYCORE_DLSYM(h, name, field) ((*(void**)(&field) = dlsym((h), (name))) != NULL)
-#define ANYCORE_DLCLOSE(handle)       dlclose(handle)    
+#if defined(_WIN32)
+    #ifndef WIN32_LEAN_AND_MEAN
+        #define WIN32_LEAN_AND_MEAN
+    #endif
+    #include <windows.h>
+    #define ANYCORE_DLOPEN(path)          ((void*)LoadLibraryA(path))
+    #define ANYCORE_DLSYM_RAW(h, name)    ((void*)GetProcAddress((HMODULE)(h), (name)))
+    #define ANYCORE_DLCLOSE(handle)       FreeLibrary((HMODULE)(handle))
+    #define ANYCORE_LIBRARY_EXTENSION     ".dll"
+#else
+    #include <dlfcn.h>
+    #define ANYCORE_DLOPEN(path)          dlopen((path), RTLD_NOW)
+    #define ANYCORE_DLSYM_RAW(h, name)    dlsym((h), (name))
+    #define ANYCORE_DLCLOSE(handle)       dlclose(handle)
+    #define ANYCORE_LIBRARY_EXTENSION     ".so"
+#endif
+#define ANYCORE_DLSYM(h, name, field) ((*(void**)(&field) = ANYCORE_DLSYM_RAW((h), (name))) != NULL)
 
 #if PRESICION_ == PRESICION_FLOAT
     #define VEC2DTYPE Vec2f
@@ -408,7 +421,7 @@ static inline bool ANYCORE_load(ANYCORE_Instance* out, const char* path,
     if (!out->libHandle) return false;
 
     ANYCORE_RESULT (*init) (ANYCORE**, uint32_t, uint32_t, uint16_t, uint16_t, uint16_t, uint32_t) = NULL;
-    *(void**) (&init) = dlsym(out->libHandle, "initANYCORE");
+    *(void**) (&init) = ANYCORE_DLSYM_RAW(out->libHandle, "initANYCORE");
     if (!init) { ANYCORE_DLCLOSE(out->libHandle); return false; }
 
     ANYCORE_RESULT r = init(&out->core, chunkCountLimit, modelChunkCountLimit, startCapacity, loopCapacity, moduleCapacity, stride);
@@ -620,7 +633,7 @@ static inline bool ANYCORE_Wrapper_init(ANYCORE_Wrapper* w, void* libHandle) {
 
 static inline void ANYCORE_injectWrapper(ANYCORE_Wrapper* w, Behaviour bh) {
     void (*injectANYCOREWrapper) (void*) = NULL;
-    *(void**)(&injectANYCOREWrapper) = dlsym(bh, "injectANYCOREWrapper");
+    *(void**)(&injectANYCOREWrapper) = ANYCORE_DLSYM_RAW(bh, "injectANYCOREWrapper");
     if (injectANYCOREWrapper) { injectANYCOREWrapper(w); }
 }
 

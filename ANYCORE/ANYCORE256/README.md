@@ -14,5 +14,6 @@ Every call into a module (`start`, `loop`, `clean`) runs on that module's own th
 
 ## License
 
-GPLv2 with the ANYCORE linking exception: modules, games and applications that load or link ANYCORE may keep
-their own license and stay closed source; changes to ANYCORE itself stay under the GPL. See `LICENSE`.
+GPLv2 with the ANYCORE/VANILLA linking exception (the same license for ANYCORE and every VANILLA module): engine
+modules, games, applications and editor extensions that load or link this library may keep their own license and
+stay closed source; changes to the library itself stay under the GPL. See `LICENSE`.

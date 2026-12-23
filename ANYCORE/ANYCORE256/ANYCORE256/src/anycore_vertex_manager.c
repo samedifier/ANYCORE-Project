@@ -90,7 +90,8 @@ ANYCORE_EXPORT ANYCORE_RESULT ANYCORE_VertexManager_setModel(ANYCORE* anycore, c
     anycore->vertexManager.instanceChunks[chunk].instances[slot] = modelID;
 
     ANYCORE_TransformManager* ttm = &anycore->transformManager;
-    ANYCORE_DirtyChunk* dc = ttm->dirtyChunks;
+    ANYCORE_DirtyChunk* dc = &ttm->dirtyChunks[chunk];   /* the entity's own chunk (was chunk 0: a new model of an entity
+                                                             outside the first chunk never reached the renderer) */
     markDirty(ttm, dc, ttm->dcsflags, chunk, slot, prec1, mask);
     return ANYCORE_SUCCESS;
 }

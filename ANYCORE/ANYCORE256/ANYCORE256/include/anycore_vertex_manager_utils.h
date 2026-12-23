@@ -116,27 +116,10 @@ static inline void VertexManager_onFree(ANYCORE* anycore) {
     uint32_t chunksFull = vm->modelCount >> CHUNKSHIFT;
     uint32_t lastCount  = vm->modelCount &  CHUNKMASK;
 
-    for (uint32_t i = 0; i < chunksFull; i++) {
-        ANYCORE_ModelChunk* mc = &vm->modelChunks[i];
-        for (uint32_t j = 0; j < CHUNKSIZE; j++) {
-            if (mc->models[j].vertices && mc->models[j].vertices) {
-                ANYCORE_munmap(mc->models[j].vertices, mc->models[j].vertexCount * vm->stride);
-                ANYCORE_munmap(mc->models[j].indices,  mc->models[j].indexCount  * sizeof(uint32_t));
-            }
-        }
-        ANYCORE_munmap(mc->models, prec2);
-    }
-
-    if (lastCount > 0) {
-        ANYCORE_ModelChunk* mc = &vm->modelChunks[chunksFull];
-        for (uint32_t j = 0; j < lastCount; j++) {
-            if (mc->models[j].vertices) {
-                ANYCORE_munmap(mc->models[j].vertices, mc->models[j].vertexCount * vm->stride);
-                ANYCORE_munmap(mc->models[j].indices,  mc->models[j].indexCount  * sizeof(uint32_t));
-            }
-        }
-        ANYCORE_munmap(mc->models, prec2);
-    }
+    /* The vertices and indices belong to whoever called addModel (static arrays, malloc): only the lists are ANYCORE's.
+     * (They were unmapped here: a malloc'ed array that began on a page boundary left a hole in the heap at exit.) */
+    for (uint32_t i = 0; i < chunksFull; i++) { ANYCORE_munmap(vm->modelChunks[i].models, prec2); }
+    if (lastCount > 0) { ANYCORE_munmap(vm->modelChunks[chunksFull].models, prec2); }
 
     ANYCORE_munmap(vm->instanceChunks,   prec3);
     ANYCORE_munmap(vm->modelChunks,      prec4);

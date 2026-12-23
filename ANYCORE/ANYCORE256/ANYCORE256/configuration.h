@@ -102,7 +102,9 @@
 ///
 
 #define PRESICION_ PRESICION_FLOAT
+#ifndef SPACE                 /* -DSPACE=SPACE_2D builds the 2D ANYCORE (compile.sh: ANYCORE_SPACE=2) */
 #define SPACE      SPACE_3D
+#endif
 
 #if PRESICION_ == PRESICION_FLOAT
     #define PRESICION float

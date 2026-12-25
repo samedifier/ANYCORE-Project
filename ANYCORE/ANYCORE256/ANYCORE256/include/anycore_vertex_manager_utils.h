@@ -52,7 +52,7 @@ static inline ANYCORE_RESULT VertexManager_onInit(ANYCORE* anycore, uint32_t str
         return ANYCORE_ERR_ALLOC_FAILED;
     }
 
-    memset(mdcsflags, 0, (ccl + 7) >> 3);
+    memset(mdcsflags, 0, (mccl + 7) >> 3);
 
     modelDirties->modelDirtyCount = 0;
 

@@ -32,6 +32,7 @@ static inline ANYCORE_RESULT VertexManager_onInit(ANYCORE* anycore, uint32_t str
 
     uint32_t prec4 = mccl * sizeof(uint16_t);
     uint32_t prec5 = ((mccl + 7) >> 3) * sizeof(uint8_t);
+    uint32_t prec6 = mccl * sizeof(ANYCORE_ModelAlloc*);
 
     ANYCORE_InstanceChunk*   instances    = ANYCORE_mmap(prec1);
     ANYCORE_ModelChunk*      models       = ANYCORE_mmap(prec2);
@@ -39,16 +40,19 @@ static inline ANYCORE_RESULT VertexManager_onInit(ANYCORE* anycore, uint32_t str
 
     uint16_t* mchunkdirtylist = ANYCORE_mmap(prec4);
     uint8_t*  mdcsflags       = ANYCORE_mmap(prec5);
+    ANYCORE_ModelAlloc** allocs = ANYCORE_mmap(prec6);
 
 
     if (instances        == ANYCORE_MAP_FAILED || models    == ANYCORE_MAP_FAILED || modelDirties == ANYCORE_MAP_FAILED ||
-        mchunkdirtylist  == ANYCORE_MAP_FAILED || mdcsflags == ANYCORE_MAP_FAILED) {
+        mchunkdirtylist  == ANYCORE_MAP_FAILED || mdcsflags == ANYCORE_MAP_FAILED ||
+        allocs == ANYCORE_MAP_FAILED) {
         if (instances    != ANYCORE_MAP_FAILED) { ANYCORE_munmap(instances,    prec1); }
         if (models       != ANYCORE_MAP_FAILED) { ANYCORE_munmap(models,       prec2); }
         if (modelDirties != ANYCORE_MAP_FAILED) { ANYCORE_munmap(modelDirties, prec3); }
 
         if (mchunkdirtylist  != ANYCORE_MAP_FAILED) { ANYCORE_munmap(mchunkdirtylist,  prec4); }
         if (mdcsflags        != ANYCORE_MAP_FAILED) { ANYCORE_munmap(mdcsflags,        prec5); }
+        if (allocs           != ANYCORE_MAP_FAILED) { ANYCORE_munmap(allocs,           prec6); }
         return ANYCORE_ERR_ALLOC_FAILED;
     }
 
@@ -58,6 +62,7 @@ static inline ANYCORE_RESULT VertexManager_onInit(ANYCORE* anycore, uint32_t str
 
     vm->instanceChunks   = instances;
     vm->modelChunks      = models;
+    vm->modelAllocs      = allocs;
     vm->modelDirtyChunks = modelDirties;
 
     vm->modelCount = 0;
@@ -113,30 +118,18 @@ static inline void VertexManager_onFree(ANYCORE* anycore) {
         }
     }
 
-    uint32_t chunksFull = vm->modelCount >> CHUNKSHIFT;
-    uint32_t lastCount  = vm->modelCount &  CHUNKMASK;
-
-    for (uint32_t i = 0; i < chunksFull; i++) {
-        ANYCORE_ModelChunk* mc = &vm->modelChunks[i];
-        for (uint32_t j = 0; j < CHUNKSIZE; j++) {
-            if (mc->models[j].vertices && mc->models[j].vertices) {
-                ANYCORE_munmap(mc->models[j].vertices, mc->models[j].vertexCount * vm->stride);
-                ANYCORE_munmap(mc->models[j].indices,  mc->models[j].indexCount  * sizeof(uint32_t));
-            }
-        }
-        ANYCORE_munmap(mc->models, prec2);
+    for (uint32_t i = 0; i < vm->modelCount; i++) {
+        ANYCORE_ModelAlloc* ma = &vm->modelAllocs[i >> CHUNKSHIFT][i & CHUNKMASK];
+        if (ma->vertices) { ANYCORE_munmap(ma->vertices, ma->vertexCapacity * vm->stride); }
+        if (ma->indices)  { ANYCORE_munmap(ma->indices,  ma->indexCapacity  * sizeof(uint32_t)); }
     }
 
-    if (lastCount > 0) {
-        ANYCORE_ModelChunk* mc = &vm->modelChunks[chunksFull];
-        for (uint32_t j = 0; j < lastCount; j++) {
-            if (mc->models[j].vertices) {
-                ANYCORE_munmap(mc->models[j].vertices, mc->models[j].vertexCount * vm->stride);
-                ANYCORE_munmap(mc->models[j].indices,  mc->models[j].indexCount  * sizeof(uint32_t));
-            }
-        }
-        ANYCORE_munmap(mc->models, prec2);
+    uint32_t modelChunkCount = (vm->modelCount + CHUNKSIZE - 1) >> CHUNKSHIFT;
+    for (uint32_t i = 0; i < modelChunkCount; i++) {
+        ANYCORE_munmap(vm->modelChunks[i].models, prec2);
+        ANYCORE_munmap(vm->modelAllocs[i], CHUNKSIZE * sizeof(ANYCORE_ModelAlloc));
     }
+    ANYCORE_munmap(vm->modelAllocs, mccl * sizeof(ANYCORE_ModelAlloc*));
 
     ANYCORE_munmap(vm->instanceChunks,   prec3);
     ANYCORE_munmap(vm->modelChunks,      prec4);

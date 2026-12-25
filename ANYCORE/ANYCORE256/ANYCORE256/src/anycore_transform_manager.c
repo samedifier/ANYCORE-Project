@@ -567,7 +567,7 @@
         if (!((sc->validFlags[wordindx] & mask) &&
             (sc->generations[slot] == entityID.generation))) { return ANYCORE_ERR_ENTITY_DEAD; }
 
-        if (outRotation) { return ANYCORE_ERR_NULL_POINTER; }
+        if (outRotation == NULL) { return ANYCORE_ERR_NULL_POINTER; }
 
         ANYCORE_TransformManager* ttm = &anycore->transformManager;
         *outRotation = ttm->transformChunks[page][slot].rotz;

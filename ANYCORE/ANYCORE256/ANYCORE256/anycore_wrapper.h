@@ -69,7 +69,7 @@ typedef struct {
 #endif
 
 #if ANYCORE_ENABLE_LOAD_MODULE
-    /* Loads an ANYCORE module from a shared library. */
+    /* Loads an ANYCORE module from a shared library. Only before run(). */
     ANYCORE_RESULT (*loadModule)      (ANYCORE* anycore, const char* modulePath, ModuleType moduleType, double interval, void* outLibHandle);
 #endif
 #if ANYCORE_ENABLE_LOAD_BEHAVIOUR
@@ -193,7 +193,8 @@ typedef struct {
 #endif
     
 #if ANYCORE_ENABLE_ADD_MODEL
-    /* Adds a new model to ANYCORE. */
+    /* Adds a new model to ANYCORE. ANYCORE keeps the pointers and never frees them: vertices and indices stay the
+       caller's (any memory) and must live until removeModel or shutdown. */
     ANYCORE_RESULT (*addModel)   (ANYCORE* anycore, void* vertices, const uint32_t vertexCount, uint32_t* indices, const uint32_t indexCount, ModelID* outModelID);
 #endif
 #if ANYCORE_ENABLE_SET_MODEL
@@ -201,7 +202,7 @@ typedef struct {
     ANYCORE_RESULT (*setModel)   (ANYCORE* anycore, const EntityID entityID, const ModelID modelID);
 #endif
 #if ANYCORE_ENABLE_UPDATE_MODEL
-    /* Replaces the data of an existing model. */
+    /* Replaces the data of an existing model. The new counts cannot exceed those given to addModel. */
     ANYCORE_RESULT (*updateModel)(ANYCORE* anycore, const ModelID modelID, const void* newVertices, const uint32_t newVertexCount, const uint32_t* newIndices, const uint32_t newIndexCount);
 #endif
 #if ANYCORE_ENABLE_REMOVE_MODEL

@@ -118,6 +118,7 @@ ANYCORE_RESULT initAppManager(ANYCORE* anycore, uint16_t startCapacity, uint16_t
     am->loopCount      = 0;
     am->moduleCount    = 0;
     am->isAppRunning   = false;
+    am->hasStarted     = false;
 
     return ANYCORE_SUCCESS;
 }
@@ -160,6 +161,7 @@ ANYCORE_EXPORT ANYCORE_RESULT ANYCORE_loadModule(ANYCORE* anycore, const char* p
     if (anycore == NULL) { return ANYCORE_ERR_INVALID_ANYCORE; }
     ANYCORE_AppManager* am = &anycore->appManager;
 
+    if (am->hasStarted) { printf("[ANYCORE] module load error : modules cannot be loaded after run\n"); return ANYCORE_ERR_MODULE_LOAD_FAILED; }
     if (am->moduleCount >= am->moduleCapacity) { return ANYCORE_ERR_CAPACITY_REACHED; }
 
     Module* m = &am->modules[am->moduleCount];
@@ -238,10 +240,12 @@ ANYCORE_EXPORT void ANYCORE_run(ANYCORE* anycore) {
     ANYCORE_AppManager* am = &anycore->appManager;
 
     am->isAppRunning = true;
+    am->hasStarted   = true;
 
     VertexManager_UpdateExportStream(anycore, &am->stream);
     for (uint32_t i = 0; i < am->moduleCount; i++) {
         Module* m = &am->modules[i];
+        if (!m->libHandle) { continue; }   /* killed */
 
         if (m->injectStream) { m->injectStream(&am->stream); }
         ANYCORE_moduleCommand(m, ANYCORE_MODULE_COMMAND_START, true);
@@ -261,6 +265,7 @@ ANYCORE_EXPORT void ANYCORE_run(ANYCORE* anycore) {
 
         for (uint32_t i = 0; i < am->moduleCount; i++) {
             Module* m = &am->modules[i];
+            if (!m->libHandle) { continue; }
 
             if (m->injectStream) { m->injectStream(&am->stream); }
             if (m->type == MODULE_INDEPENDENT) { continue; }
@@ -284,7 +289,7 @@ ANYCORE_EXPORT void ANYCORE_run(ANYCORE* anycore) {
 
         for (uint32_t i = 0; i < am->moduleCount; i++) {
             Module* m = &am->modules[i];
-            if (m->type == MODULE_INDEPENDENT) { continue; }
+            if (!m->libHandle || m->type == MODULE_INDEPENDENT) { continue; }
 
             ANYCORE_mutexLock(&m->doneMutex);
             while (!m->isDone) { ANYCORE_condWait(&m->doneCond, &m->doneMutex); }
@@ -297,6 +302,7 @@ ANYCORE_EXPORT void ANYCORE_run(ANYCORE* anycore) {
     }
 
     for (uint32_t i = 0; i < am->moduleCount; i++) {
+        if (!am->modules[i].libHandle) { continue; }
         ANYCORE_moduleCommand(&am->modules[i], ANYCORE_MODULE_COMMAND_CLEAN, true);
     }
 
@@ -311,6 +317,7 @@ ANYCORE_EXPORT ANYCORE_RESULT ANYCORE_killModule(ANYCORE* anycore, uint32_t inde
     if (index >= am->moduleCount) { return ANYCORE_ERR_INVALID_INDEX; }
 
     Module* m = &am->modules[index];
+    if (!m->libHandle) { return ANYCORE_ERR_INVALID_INDEX; }   /* already killed */
 
     m->running = false;
     ANYCORE_mutexLock(&m->runMutex);

@@ -35,6 +35,7 @@ typedef struct {
     ANYCORE_Stream stream;
 
     bool isAppRunning;
+    bool hasStarted;   /* set by run: no module is loaded after it */
 } ANYCORE_AppManager;
 
 #endif // ANYCORE_APP_MANAGER_H

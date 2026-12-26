@@ -821,7 +821,7 @@ ANYCORE_EXPORT uint32_t ANYCORE_unlockAllEntities(ANYCORE* anycore) {
 
 #if ANYCORE_ENABLE_GET_ACTIVE_CHUNK_COUNT
 ANYCORE_EXPORT uint32_t ANYCORE_getActiveChunkCount(ANYCORE* anycore, uint32_t index) {
-    if (anycore == NULL) { return 0; }
+    if (anycore == NULL || index >= anycore->sceneManager.chunkcount) { return 0; }
     return CHUNKSIZE - anycore->sceneManager.fssize[index];
 }
 #endif

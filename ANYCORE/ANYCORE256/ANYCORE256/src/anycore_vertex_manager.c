@@ -38,7 +38,10 @@ ANYCORE_EXPORT ANYCORE_RESULT ANYCORE_VertexManager_addModel(ANYCORE* anycore, v
         uint32_t* modelDirties   = ANYCORE_mmap(prec2);
         uint16_t* modelDirtyList = ANYCORE_mmap(prec3);
 
-        if (models == ANYCORE_MAP_FAILED || modelDirties == ANYCORE_MAP_FAILED || modelDirtyList == ANYCORE_MAP_FAILED) {
+        ANYCORE_ModelAlloc* allocs = ANYCORE_mmap(CHUNKSIZE * sizeof(ANYCORE_ModelAlloc));
+
+        if (models == ANYCORE_MAP_FAILED || modelDirties == ANYCORE_MAP_FAILED || modelDirtyList == ANYCORE_MAP_FAILED || allocs == ANYCORE_MAP_FAILED) {
+            if (allocs         != ANYCORE_MAP_FAILED) { ANYCORE_munmap(allocs, CHUNKSIZE * sizeof(ANYCORE_ModelAlloc)); }
             if (models         != ANYCORE_MAP_FAILED) { ANYCORE_munmap(models,         prec1); }
             if (modelDirties   != ANYCORE_MAP_FAILED) { ANYCORE_munmap(modelDirties,   prec2); }
             if (modelDirtyList != ANYCORE_MAP_FAILED) { ANYCORE_munmap(modelDirtyList, prec3); }
@@ -46,6 +49,7 @@ ANYCORE_EXPORT ANYCORE_RESULT ANYCORE_VertexManager_addModel(ANYCORE* anycore, v
         }
 
         vm->modelChunks[chunk].models = models;
+        vm->modelAllocs[chunk]        = allocs;
 
         ANYCORE_ModelDirtyChunk* modeldirtychunk = &vm->modelDirtyChunks[chunk];
 
@@ -60,6 +64,8 @@ ANYCORE_EXPORT ANYCORE_RESULT ANYCORE_VertexManager_addModel(ANYCORE* anycore, v
     m->vertexCount = vertexCount;
     m->indices     = indices;
     m->indexCount  = indexCount;
+
+    vm->modelAllocs[chunk][slot] = (ANYCORE_ModelAlloc){ vertexCount, indexCount };
 
     if (outModelID) { *outModelID = modelCount; }
 
@@ -90,8 +96,7 @@ ANYCORE_EXPORT ANYCORE_RESULT ANYCORE_VertexManager_setModel(ANYCORE* anycore, c
     anycore->vertexManager.instanceChunks[chunk].instances[slot] = modelID;
 
     ANYCORE_TransformManager* ttm = &anycore->transformManager;
-    ANYCORE_DirtyChunk* dc = &ttm->dirtyChunks[chunk];   /* the entity's own chunk (was chunk 0: a new model of an entity
-                                                             outside the first chunk never reached the renderer) */
+    ANYCORE_DirtyChunk* dc = &ttm->dirtyChunks[chunk];
     markDirty(ttm, dc, ttm->dcsflags, chunk, slot, prec1, mask);
     return ANYCORE_SUCCESS;
 }
@@ -109,6 +114,10 @@ ANYCORE_EXPORT ANYCORE_RESULT ANYCORE_VertexManager_updateModel(ANYCORE* anycore
 
     ANYCORE_Model* m = &vm->modelChunks[chunk].models[slot];
     if (!m->vertices) { return ANYCORE_ERR_MODEL_NULL; }
+    if (!newVertices) { return ANYCORE_ERR_NULL_POINTER; }
+
+    const ANYCORE_ModelAlloc* ma = &vm->modelAllocs[chunk][slot];
+    if (newVertexCount > ma->vertexCapacity || newIndexCount > ma->indexCapacity) { return ANYCORE_ERR_CAPACITY_REACHED; }
 
     m->vertexCount = newVertexCount;
     m->indexCount  = newIndexCount;

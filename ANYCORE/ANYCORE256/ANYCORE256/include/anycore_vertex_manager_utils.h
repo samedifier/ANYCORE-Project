@@ -32,6 +32,7 @@ static inline ANYCORE_RESULT VertexManager_onInit(ANYCORE* anycore, uint32_t str
 
     uint32_t prec4 = mccl * sizeof(uint16_t);
     uint32_t prec5 = ((mccl + 7) >> 3) * sizeof(uint8_t);
+    uint32_t prec6 = mccl * sizeof(ANYCORE_ModelAlloc*);
 
     ANYCORE_InstanceChunk*   instances    = ANYCORE_mmap(prec1);
     ANYCORE_ModelChunk*      models       = ANYCORE_mmap(prec2);
@@ -39,25 +40,29 @@ static inline ANYCORE_RESULT VertexManager_onInit(ANYCORE* anycore, uint32_t str
 
     uint16_t* mchunkdirtylist = ANYCORE_mmap(prec4);
     uint8_t*  mdcsflags       = ANYCORE_mmap(prec5);
+    ANYCORE_ModelAlloc** allocs = ANYCORE_mmap(prec6);
 
 
     if (instances        == ANYCORE_MAP_FAILED || models    == ANYCORE_MAP_FAILED || modelDirties == ANYCORE_MAP_FAILED ||
-        mchunkdirtylist  == ANYCORE_MAP_FAILED || mdcsflags == ANYCORE_MAP_FAILED) {
+        mchunkdirtylist  == ANYCORE_MAP_FAILED || mdcsflags == ANYCORE_MAP_FAILED ||
+        allocs == ANYCORE_MAP_FAILED) {
         if (instances    != ANYCORE_MAP_FAILED) { ANYCORE_munmap(instances,    prec1); }
         if (models       != ANYCORE_MAP_FAILED) { ANYCORE_munmap(models,       prec2); }
         if (modelDirties != ANYCORE_MAP_FAILED) { ANYCORE_munmap(modelDirties, prec3); }
 
         if (mchunkdirtylist  != ANYCORE_MAP_FAILED) { ANYCORE_munmap(mchunkdirtylist,  prec4); }
         if (mdcsflags        != ANYCORE_MAP_FAILED) { ANYCORE_munmap(mdcsflags,        prec5); }
+        if (allocs           != ANYCORE_MAP_FAILED) { ANYCORE_munmap(allocs,           prec6); }
         return ANYCORE_ERR_ALLOC_FAILED;
     }
 
-    memset(mdcsflags, 0, (ccl + 7) >> 3);
+    memset(mdcsflags, 0, (mccl + 7) >> 3);
 
     modelDirties->modelDirtyCount = 0;
 
     vm->instanceChunks   = instances;
     vm->modelChunks      = models;
+    vm->modelAllocs      = allocs;
     vm->modelDirtyChunks = modelDirties;
 
     vm->modelCount = 0;
@@ -113,13 +118,14 @@ static inline void VertexManager_onFree(ANYCORE* anycore) {
         }
     }
 
-    uint32_t chunksFull = vm->modelCount >> CHUNKSHIFT;
-    uint32_t lastCount  = vm->modelCount &  CHUNKMASK;
-
-    /* The vertices and indices belong to whoever called addModel (static arrays, malloc): only the lists are ANYCORE's.
-     * (They were unmapped here: a malloc'ed array that began on a page boundary left a hole in the heap at exit.) */
-    for (uint32_t i = 0; i < chunksFull; i++) { ANYCORE_munmap(vm->modelChunks[i].models, prec2); }
-    if (lastCount > 0) { ANYCORE_munmap(vm->modelChunks[chunksFull].models, prec2); }
+    /* The vertices and indices belong to whoever called addModel (static arrays, malloc, a part of a loaded file):
+     * only the lists are ANYCORE's. */
+    uint32_t modelChunkCount = (vm->modelCount + CHUNKSIZE - 1) >> CHUNKSHIFT;
+    for (uint32_t i = 0; i < modelChunkCount; i++) {
+        ANYCORE_munmap(vm->modelChunks[i].models, prec2);
+        ANYCORE_munmap(vm->modelAllocs[i], CHUNKSIZE * sizeof(ANYCORE_ModelAlloc));
+    }
+    ANYCORE_munmap(vm->modelAllocs, mccl * sizeof(ANYCORE_ModelAlloc*));
 
     ANYCORE_munmap(vm->instanceChunks,   prec3);
     ANYCORE_munmap(vm->modelChunks,      prec4);

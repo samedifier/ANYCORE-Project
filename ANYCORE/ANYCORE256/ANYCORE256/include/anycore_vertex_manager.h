@@ -20,10 +20,17 @@
 
 #include "primitives.h"
 
+/* The counts addModel was given: the limit for updateModel. */
+typedef struct {
+    uint32_t vertexCapacity;
+    uint32_t indexCapacity;
+} ANYCORE_ModelAlloc;
+
 typedef struct {
     ANYCORE_InstanceChunk* instanceChunks;
 
     ANYCORE_ModelChunk* modelChunks;
+    ANYCORE_ModelAlloc** modelAllocs;
     uint32_t modelCount;
 
     ANYCORE_ModelDirtyChunk* modelDirtyChunks;
